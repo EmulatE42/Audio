@@ -442,29 +442,34 @@
   // ---------- polling ----------
   // PIR of every player in a game, as [{code, pir}]. Tries three servers in turn.
   let src = 0;
+  // live.euroleague.net is first: it is the only one with PIR DURING a game
+  // (the v2 stats endpoints return an empty box score until the game is over).
   const SOURCES = [
-    async (code) => fromV2(await fetchJSON(`${FEED}/${state.season}/games/${code}/stats`, 1)),
-    async (code) => fromV2(await fetchJSON(`${LIVE}/${state.season}/games/${code}/stats`, 1)),
     async (code) => {
       const d = await fetchJSON(`${OLD}?gamecode=${code}&seasoncode=${state.season}`, 1);
       return (d.Stats || []).flatMap(t => t.PlayersStats || [])
         .map(p => ({ code: String(p.Player_ID).trim().replace(/^P/, ""), pir: Math.round(p.Valuation ?? 0) }));
     },
+    async (code) => fromV2(await fetchJSON(`${FEED}/${state.season}/games/${code}/stats`, 1)),
+    async (code) => fromV2(await fetchJSON(`${LIVE}/${state.season}/games/${code}/stats`, 1)),
   ];
   function fromV2(box) {
     return ["local", "road"].flatMap(side => box[side]?.players || [])
       .map(r => ({ code: r.player?.person?.code, pir: Math.round(r.stats?.valuation ?? 0) }));
   }
-  // Always try feeds first (no rate limit); backups only for this one request.
+  // Always start with the main source; backups only for this one request.
+  // An EMPTY box score counts as "no data" too, so the next source is tried.
   async function boxScore(code) {
-    let err;
+    let err, gotEmpty = false;
     for (let k = 0; k < SOURCES.length; k++) {
       try {
         const rows = await SOURCES[k](code);
+        if (!rows.length) { gotEmpty = true; continue; }
         if (k !== src) { log(k ? `Koristim rezervni izvor podataka ${k + 1}.` : "Glavni izvor podataka ponovo radi."); src = k; }
         return rows;
       } catch (e) { err = e; }
     }
+    if (gotEmpty) return []; // game has no stats yet (e.g. just tipped off)
     throw err;
   }
 
