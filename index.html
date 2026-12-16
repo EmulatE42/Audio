@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Google TTS returns 404 when a Referer from another site is sent  -->
+<!-- Google TTS returns 404 when a Referer from another site is sent -->
 <meta name="referrer" content="no-referrer">
 <title>PIR uživo</title>
 <style>
@@ -109,7 +109,7 @@
       <div><label for="volume">Jačina <span id="volumeV"></span></label><input id="volume" type="range" min="0" max="1" step="0.05" value="1"></div>
     </div>
     <div class="row" style="margin-top:10px">
-      <div><label for="template">Rečenica ({ime}, {pir}, {razlika})</label><input id="template" type="text" value="{ime} ima pir {pir}"></div>
+      <div><label for="template">Rečenica ({ime}, {pir}, {razlika})</label><input id="template" type="text" value="{ime} ima pir {pir}, {razlika}"></div>
       <div class="shrink"><label class="check"><input id="chime" type="checkbox" checked> zvuk pre najave</label></div>
       <div class="shrink"><button id="test">▶︎ Probaj glas</button></div>
     </div>
@@ -302,8 +302,12 @@
   }
   const numWord = n => (n < 0 ? "minus " + Math.abs(n) : String(n));
   function phrase(p, pir, diff) {
+    let t = $("template").value;
+    // First time a player is spoken there is nothing to compare with: drop {razlika}
+    // together with the comma/space in front of it, so no dangling "," is left.
+    if (diff == null) t = t.replace(/[\s,;:–-]*\{razlika\}/g, "");
     const d = diff == null ? "" : (diff > 0 ? "plus " + diff : "minus " + Math.abs(diff));
-    return $("template").value
+    return t
       .replace(/\{ime\}/g, p.spoken)
       .replace(/\{pir\}/g, numWord(pir))
       .replace(/\{razlika\}/g, d)
