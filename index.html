@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Google TTS returns 404 when a Referer from another site is sent -->
+<meta name="referrer" content="no-referrer">
+<title>PIR uživo</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #16181d; --muted: #6b7280; --line: #e3e6eb;
+    --accent: #e8590c; --accent-text: #ffffff; --good: #1f9d55; --bad: #d63939; --live: #d63939;
+    --chip: #eef0f3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111317; --card: #1a1d23; --text: #e9ebef; --muted: #9aa1ad; --line: #2b2f37;
+      --accent: #ff7a2e; --accent-text: #111317; --good: #4cc38a; --bad: #ff6b6b; --live: #ff6b6b;
+      --chip: #252932;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 4px 0 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px; }
+  input, select, button { font: inherit; color: var(--text); }
+  input[type=text], input[type=number], select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+  }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+  .row > * { flex: 1 1 140px; min-width: 0; }
+  .row > .shrink { flex: 0 0 auto; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); font-weight: 500; }
+  .badge.live { background: var(--live); color: #fff; }
+  .games { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .game { font-size: 13px; padding: 4px 8px; border-radius: 8px; background: var(--chip); white-space: nowrap; }
+  .game.live { outline: 2px solid var(--live); }
+  .results { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+  .results:empty { display: none; }
+  .res { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .res:last-child { border-bottom: 0; }
+  .res:hover { background: var(--chip); }
+  .res.picked { opacity: .45; cursor: default; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.pir { font-size: 20px; font-weight: 700; }
+  .up { color: var(--good); } .down { color: var(--bad); }
+  td input[type=text] { padding: 5px 8px; font-size: 14px; }
+  .x { padding: 4px 9px; }
+  .flash { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background: color-mix(in srgb, var(--accent) 35%, transparent); } to { background: transparent; } }
+  .log { font-size: 13px; max-height: 200px; overflow: auto; }
+  .log div { padding: 3px 0; border-bottom: 1px dashed var(--line); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); margin: 0; }
+  .table-wrap { overflow-x: auto; }
+  @media (max-width: 560px) { .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>🏀 PIR uživo <span id="status" class="badge">zaustavljeno</span></h1>
+
+  <section>
+    <h2>Kolo</h2>
+    <div class="row">
+      <div><label for="season">Sezona</label><input id="season" type="text" value="E2026"></div>
+      <div><label for="round">Kolo</label><input id="round" type="number" min="1" max="40"></div>
+      <div class="shrink"><button id="loadRound">Učitaj kolo</button></div>
+    </div>
+    <div id="games" class="games"></div>
+  </section>
+
+  <section>
+    <h2>Igrači</h2>
+    <label for="search">Pretraga (ime, prezime ili klub)</label>
+    <input id="search" type="text" placeholder="npr. vezenkov, nedeljkovic, RED…" autocomplete="off" disabled>
+    <div id="results" class="results"></div>
+    <div class="table-wrap">
+    <table style="margin-top:10px">
+      <thead><tr>
+        <th>Igrač</th><th>Kako se izgovara</th><th class="hide-sm">Utakmica</th>
+        <th class="num">PIR</th><th class="num hide-sm">Prom.</th><th></th>
+      </tr></thead>
+      <tbody id="picked"></tbody>
+    </table>
+    </div>
+    <p id="emptyPicked" class="muted">Još niste izabrali igrače za ovo kolo.</p>
+  </section>
+
+  <section>
+    <h2>Glas</h2>
+    <div class="row">
+      <div style="flex-basis:260px"><label for="voice">Glas</label><select id="voice"></select></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div><label for="rate">Brzina <span id="rateV"></span></label><input id="rate" type="range" min="0.6" max="1.6" step="0.05" value="1"></div>
+      <div><label for="pitch">Visina <span id="pitchV"></span></label><input id="pitch" type="range" min="0.5" max="1.5" step="0.05" value="1"></div>
+      <div><label for="volume">Jačina <span id="volumeV"></span></label><input id="volume" type="range" min="0" max="1" step="0.05" value="1"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div><label for="template">Rečenica ({ime}, {pir}, {razlika})</label><input id="template" type="text" value="{ime} ima pir {pir}"></div>
+      <div class="shrink"><button id="test">▶︎ Probaj glas</button></div>
+    </div>
+    <p id="voiceHint" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>Praćenje</h2>
+    <div class="row">
+      <div><label for="interval">Osvežavanje (sekunde)</label><input id="interval" type="number" min="5" max="120" value="15"></div>
+      <div class="shrink"><label class="check"><input id="announceStart" type="checkbox"> izgovori trenutni PIR pri pokretanju</label></div>
+      <div class="shrink"><button id="startStop" class="primary">▶︎ Pokreni praćenje</button></div>
+    </div>
+    <p class="muted">Prate se sve utakmice vaših igrača koje su počele, i završene (PIR se zna ispraviti posle kraja). Dok praćenje radi, stranica pušta nečujan zvuk da bi telefon nastavio da radi i sa zaključanim ekranom. Za telefon koristite Google glas. Vreme poslednje provere je gore pored naslova.</p>
+    <div id="log" class="log"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const FEED = "https://feeds.incrowdsports.com/provider/euroleague-feeds/v2/competitions/E/seasons";
+  const LIVE = "https://api-live.euroleague.net/v2/competitions/E/seasons";
+  const EX_YU = new Set(["SRB", "CRO", "BIH", "MNE", "SLO", "MKD"]);
+  const $ = id => document.getElementById(id);
+
+  // ---------- storage ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("pir:" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("pir:" + k, JSON.stringify(v)); } catch {} },
+  };
+
+  const state = {
+    season: "E2026", round: null,
+    games: [],          // feed games of the round
+    roster: new Map(),  // personCode -> {code,name,club,clubName,country,dorsal}
+    picked: [],         // [{code, spoken}]
+    pir: new Map(),     // personCode -> {pir, prev, gameCode}
+    finalFetched: new Set(),
+    running: false, timer: null, wakeLock: null,
+  };
+
+  // ---------- helpers ----------
+  const fetchJSON = async (url, tries = 3) => {
+    for (let i = 1; ; i++) {
+      try {
+        // Unique param per request: the CDN caches for 2h and ignores Origin, so a cached
+        // copy can be stale (live PIR) or missing the CORS header.
+        const r = await fetch(url + (url.includes("?") ? "&" : "?") + "_=" + Date.now(), { cache: "no-store" });
+        if (!r.ok) throw new Error(String(r.status));
+        return await r.json();
+      } catch (e) {
+        if (i >= tries) throw e;
+        await new Promise(res => setTimeout(res, 700 * i));
+      }
+    }
+  };
+  const cap = s => s.toLowerCase().replace(/(^|[\s\-'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  const norm = s => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  function spokenName(p) {
+    // "VEZENKOV, ALEKSANDER" -> "Aleksander Vezenkov"
+    const [last, first = ""] = p.name.split(",").map(s => s.trim());
+    let full = cap((first ? first + " " : "") + last);
+    if (EX_YU.has(p.country)) {
+      full = full.replace(/ic\b/g, "ić").replace(/\bDj/g, "Đ").replace(/dj/g, "đ");
+    }
+    return full;
+  }
+  function log(msg) {
+    const d = document.createElement("div");
+    d.textContent = new Date().toLocaleTimeString("sr-Latn-RS", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) + "  " + msg;
+    $("log").prepend(d);
+    while ($("log").children.length > 80) $("log").lastChild.remove();
+  }
+  const gameStatus = g => {
+    if (g.status === "result") return "done";
+    const started = new Date(g.date).getTime() <= Date.now() + 2 * 60 * 1000;
+    if (!started) return "upcoming";
+    return "live"; // started and not finished (status names vary: live/playing/…)
+  };
+  const gameOf = clubCode => state.games.find(g => g.home.code === clubCode || g.away.code === clubCode);
+
+  // ---------- speech ----------
+  const synth = window.speechSynthesis;
+  let voices = [];
+  // Only Balkan languages. Google voices (online, work in every browser) come first.
+  const BALKAN = ["sr", "hr", "bs", "cnr", "sh", "sl", "mk", "bg"];
+  const LANG_NAME = { sr: "srpski", hr: "hrvatski", bs: "bosanski", cnr: "crnogorski", sh: "srpskohrvatski", sl: "slovenački", mk: "makedonski", bg: "bugarski" };
+  const GOOGLE = [["sr", "Srpski"], ["hr", "Hrvatski"], ["bs", "Bosanski"]];
+  const langOf = v => v.lang.toLowerCase().split(/[-_]/)[0];
+  function loadVoices() {
+    voices = synth ? synth.getVoices().filter(v => BALKAN.includes(langOf(v))) : [];
+    voices.sort((a, b) => BALKAN.indexOf(langOf(a)) - BALKAN.indexOf(langOf(b)) || a.name.localeCompare(b.name));
+    const sel = $("voice");
+    const saved = store.get("voice", "g:sr");
+    sel.innerHTML = "";
+    const group = (label, items) => {
+      const g = document.createElement("optgroup"); g.label = label;
+      for (const [value, text] of items) { const o = document.createElement("option"); o.value = value; o.textContent = text; g.append(o); }
+      sel.append(g);
+    };
+    group("Google (online)", GOOGLE.map(([l, n]) => ["g:" + l, `${n} — Google`]));
+    if (voices.length) group("Glasovi ovog uređaja", voices.map(v => [v.voiceURI, `${v.name} — ${LANG_NAME[langOf(v)] || v.lang}`]));
+    sel.value = [...sel.options].some(o => o.value === saved) ? saved : "g:sr";
+    updateVoiceUI();
+  }
+  function updateVoiceUI() {
+    const google = $("voice").value.startsWith("g:");
+    $("pitch").disabled = google;
+    $("voiceHint").textContent = google
+      ? "Google glas radi u svakom browseru, ali traži internet. Visina glasa se ne može menjati."
+      : "Glas ovog uređaja radi i bez interneta.";
+  }
+  loadVoices();
+  if (synth) synth.onvoiceschanged = loadVoices;
+
+  // One audio element for everything. Between announcements it loops an inaudible
+  // sound: a page that is playing audio keeps running when the phone screen is locked
+  // or the browser is in the background, so polling and announcements continue.
+  const player = new Audio();
+  player.setAttribute("playsinline", "");
+  const SILENCE = (() => {
+    const rate = 8000, n = rate * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+    w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round((Math.random() - 0.5) * 6), true); // ~-80 dB
+    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  })();
+  let keepAlive = false;
+  function idle() {
+    player.onended = null; player.onerror = null;
+    if (!keepAlive) { player.pause(); return; }
+    player.loop = true; player.src = SILENCE; player.playbackRate = 1; player.volume = 1;
+    player.play().catch(() => {});
+  }
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: "PIR uživo", artist: "EuroLeague" });
+    navigator.mediaSession.setActionHandler?.("pause", () => {}); // ignore headphone pause
+  }
+
+  const queue = [];
+  let speaking = false;
+  function say(text) {
+    queue.push(text);
+    if (!speaking) next();
+  }
+  function next() {
+    const text = queue.shift();
+    if (text == null) { speaking = false; idle(); return; }
+    speaking = true;
+    let done = false;
+    const fin = () => { if (!done) { done = true; next(); } };
+    setTimeout(fin, 15000); // safety: never let one stuck announcement block the rest
+    const vid = $("voice").value;
+    if (vid.startsWith("g:")) {
+      player.loop = false;
+      player.src = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=" + vid.slice(2) + "&q=" + encodeURIComponent(text);
+      player.playbackRate = +$("rate").value;
+      player.volume = +$("volume").value;
+      player.onended = fin;
+      player.onerror = () => { log("Google glas nije dostupan."); fin(); };
+      player.play().catch(fin);
+      return;
+    }
+    if (!synth) return fin();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = voices.find(v => v.voiceURI === $("voice").value);
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "sr-RS";
+    u.rate = +$("rate").value; u.pitch = +$("pitch").value; u.volume = +$("volume").value;
+    u.onend = fin; u.onerror = fin;
+    synth.speak(u);
+  }
+  const numWord = n => (n < 0 ? "minus " + Math.abs(n) : String(n));
+  function phrase(p, pir, diff) {
+    const d = diff == null ? "" : (diff > 0 ? "plus " + diff : "minus " + Math.abs(diff));
+    return $("template").value
+      .replace(/\{ime\}/g, p.spoken)
+      .replace(/\{pir\}/g, numWord(pir))
+      .replace(/\{razlika\}/g, d)
+      .replace(/\s+/g, " ").trim();
+  }
+
+  // ---------- round / roster ----------
+  async function detectRound(season) {
+    const rounds = (await fetchJSON(`${FEED}/${season}/rounds`)).data || [];
+    const now = Date.now();
+    const rs = rounds.map(r => ({ n: r.round, from: Date.parse(r.minGameStartDate + "Z"), to: Date.parse(r.maxGameStartDate + "Z") }))
+                     .sort((a, b) => a.from - b.from);
+    const cur = rs.find(r => now >= r.from && now <= r.to + 6 * 3600e3) || rs.find(r => r.from > now) || rs[rs.length - 1];
+    return cur ? cur.n : 1;
+  }
+
+  async function loadRound() {
+    const season = $("season").value.trim().toUpperCase();
+    let round = parseInt($("round").value, 10);
+    $("loadRound").disabled = true;
+    try {
+      if (!round) { round = await detectRound(season); $("round").value = round; }
+      state.season = season; state.round = round;
+      store.set("season", season);
+      const games = (await fetchJSON(`${FEED}/${season}/games?roundNumber=${round}`)).data || [];
+      state.games = games.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+      renderGames();
+      // rosters of all clubs playing this round
+      const clubs = [...new Set(games.flatMap(g => [g.home.code, g.away.code]))];
+      state.roster.clear();
+      await Promise.all(clubs.map(async c => {
+        try {
+          const people = await fetchJSON(`${LIVE}/${season}/clubs/${c}/people`);
+          for (const x of people) {
+            if (x.type !== "J" || !x.active) continue;
+            state.roster.set(x.person.code, {
+              code: x.person.code, name: x.person.name, club: x.club.code,
+              clubName: x.club.abbreviatedName || x.club.name, country: x.person.country?.code, dorsal: x.dorsal,
+            });
+          }
+        } catch (e) { log("Ne mogu da učitam roster za " + c + ": " + e.message); }
+      }));
+      state.picked = store.get(`picked:${season}:${round}`, null) ?? carryOver();
+      state.pir.clear(); state.finalFetched.clear();
+      $("search").disabled = false;
+      renderPicked();
+      log(`Kolo ${round}: ${games.length} utakmica, ${state.roster.size} igrača.`);
+      await poll(false); // show current PIR without speaking
+    } catch (e) {
+      log("Greška pri učitavanju kola: " + e.message);
+    } finally { $("loadRound").disabled = false; }
+  }
+  // When opening a new round, offer last round's picks (only players whose team plays)
+  function carryOver() {
+    const last = store.get("lastPicked", []);
+    return last.filter(p => state.roster.has(p.code));
+  }
+  function savePicked() {
+    store.set(`picked:${state.season}:${state.round}`, state.picked);
+    store.set("lastPicked", state.picked);
+  }
+
+  // ---------- rendering ----------
+  function renderGames() {
+    const el = $("games"); el.innerHTML = "";
+    for (const g of state.games) {
+      const st = gameStatus(g);
+      const d = document.createElement("span");
+      d.className = "game" + (st === "live" ? " live" : "");
+      const t = new Date(g.date).toLocaleString("sr-Latn-RS", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+      const score = st === "upcoming" ? t : `${g.home.score ?? 0}:${g.away.score ?? 0}` + (st === "live" ? " · uživo" : "");
+      d.textContent = `${g.home.code}–${g.away.code}  ${score}`;
+      el.append(d);
+    }
+  }
+
+  function renderResults() {
+    const q = norm($("search").value.trim());
+    const el = $("results"); el.innerHTML = "";
+    if (q.length < 2) return;
+    const pickedSet = new Set(state.picked.map(p => p.code));
+    const hits = [...state.roster.values()].filter(p =>
+      norm(p.name).includes(q) || norm(spokenName(p)).includes(q) || p.club.toLowerCase() === q || norm(p.clubName).includes(q)
+    ).slice(0, 40);
+    for (const p of hits) {
+      const r = document.createElement("div");
+      r.className = "res" + (pickedSet.has(p.code) ? " picked" : "");
+      r.innerHTML = `<span></span><span class="muted"></span>`;
+      r.children[0].textContent = `${spokenName(p)}  #${p.dorsal ?? ""}`;
+      r.children[1].textContent = p.clubName;
+      r.onclick = () => {
+        if (pickedSet.has(p.code)) return;
+        state.picked.push({ code: p.code, spoken: spokenName(p) });
+        savePicked(); renderPicked(); renderResults();
+        if (state.running) poll(false);
+      };
+      el.append(r);
+    }
+  }
+
+  function renderPicked() {
+    const tb = $("picked"); tb.innerHTML = "";
+    $("emptyPicked").style.display = state.picked.length ? "none" : "";
+    for (const pk of state.picked) {
+      const p = state.roster.get(pk.code) || { name: pk.spoken, club: "?", clubName: "?" };
+      const g = gameOf(p.club);
+      const info = state.pir.get(pk.code);
+      const tr = document.createElement("tr");
+      tr.id = "row-" + pk.code;
+      tr.innerHTML = `<td></td><td><input type="text"></td><td class="hide-sm muted"></td><td class="num pir"></td><td class="num hide-sm"></td><td><button class="x" title="Ukloni">✕</button></td>`;
+      tr.children[0].innerHTML = `<div></div><div class="muted"></div>`;
+      tr.children[0].children[0].textContent = cap(p.name);
+      tr.children[0].children[1].textContent = p.clubName;
+      const inp = tr.querySelector("input");
+      inp.value = pk.spoken;
+      inp.onchange = () => { pk.spoken = inp.value.trim() || spokenName(p); savePicked(); };
+      tr.children[2].textContent = g ? `${g.home.code}–${g.away.code} ${gameStatus(g) === "upcoming" ? new Date(g.date).toLocaleTimeString("sr-Latn-RS", { hour: "2-digit", minute: "2-digit" }) : `${g.home.score ?? 0}:${g.away.score ?? 0}`}` : "ne igra";
+      tr.children[3].textContent = info?.pir ?? "–";
+      if (info?.prev != null && info.pir !== info.prev) {
+        const d = info.pir - info.prev;
+        tr.children[4].textContent = (d > 0 ? "+" : "") + d;
+        tr.children[4].className = "num hide-sm " + (d > 0 ? "up" : "down");
+      }
+      tr.querySelector(".x").onclick = () => {
+        state.picked = state.picked.filter(x => x.code !== pk.code);
+        savePicked(); renderPicked(); renderResults();
+      };
+      tb.append(tr);
+    }
+  }
+
+  // ---------- polling ----------
+  async function refreshGames() {
+    try {
+      const games = (await fetchJSON(`${FEED}/${state.season}/games?roundNumber=${state.round}`)).data || [];
+      const byCode = new Map(games.map(g => [g.code, g]));
+      state.games = state.games.map(g => byCode.get(g.code) || g);
+    } catch (e) { log("Ne mogu da osvežim raspored: " + e.message); }
+  }
+
+  async function poll(speak) {
+    if (!state.round) return;
+    await refreshGames();
+    renderGames();
+    const pickedClubs = new Set(state.picked.map(p => state.roster.get(p.code)?.club).filter(Boolean));
+    // Every started game with a picked player, finished ones too: stats get corrected after the final buzzer.
+    const targets = state.games.filter(g =>
+      (pickedClubs.has(g.home.code) || pickedClubs.has(g.away.code)) && gameStatus(g) !== "upcoming");
+    const pickedMap = new Map(state.picked.map(p => [p.code, p]));
+    const changes = [];
+    await Promise.all(targets.map(async g => {
+      try {
+        const box = await fetchJSON(`${LIVE}/${state.season}/games/${g.code}/stats`);
+        // A game that tipped off after tracking started begins from 0, so its first PIR is announced.
+        const freshGame = state.running && Date.parse(g.date) > state.startedAt - 5 * 60 * 1000;
+        for (const side of ["local", "road"]) {
+          for (const row of box[side]?.players || []) {
+            const code = row.player?.person?.code;
+            const pk = pickedMap.get(code);
+            if (!pk) continue;
+            const pir = Math.round(row.stats?.valuation ?? 0);
+            let old = state.pir.get(code);
+            if (!old && freshGame && speak) old = { pir: 0 };
+            if (!old) {
+              state.pir.set(code, { pir, prev: null });
+              if (speak === "start") changes.push({ pk, pir, diff: null });
+            } else if (old.pir !== pir) {
+              state.pir.set(code, { pir, prev: old.pir });
+              changes.push({ pk, pir, diff: pir - old.pir });
+            }
+          }
+        }
+      } catch (e) { log(`Greška za ${g.home.code}–${g.away.code}: ${e.message}`); }
+    }));
+    renderPicked();
+    for (const c of changes) {
+      document.getElementById("row-" + c.pk.code)?.classList.add("flash");
+      if (c.diff != null) log(`${c.pk.spoken}: ${c.pir} (${c.diff > 0 ? "+" : ""}${c.diff})`);
+      if (speak) say(phrase(c.pk, c.pir, c.diff));
+    }
+    const live = state.games.some(g => gameStatus(g) === "live");
+    const t = new Date().toLocaleTimeString("sr-Latn-RS", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    setStatus(state.running ? `${live ? "uživo" : "prati"} · provera ${t}` : "zaustavljeno", state.running && live);
+  }
+
+  function setStatus(text, live) {
+    $("status").textContent = text;
+    $("status").className = "badge" + (live ? " live" : "");
+  }
+
+  let loopId = 0;
+  async function loop(first) {
+    if (!state.running) return;
+    clearTimeout(state.timer);
+    const id = ++loopId; // a newer loop() call supersedes this one
+    await poll(first && $("announceStart").checked ? "start" : true);
+    if (!state.running || id !== loopId) return;
+    const sec = Math.max(5, +$("interval").value || 15);
+    state.timer = setTimeout(() => loop(false), sec * 1000);
+  }
+
+  async function start() {
+    if (!state.picked.length) { log("Prvo izaberite igrače."); return; }
+    // Audio must start inside the tap, before any await, or phones block it.
+    keepAlive = true;
+    say("Praćenje je pokrenuto");
+    state.running = true;
+    state.startedAt = Date.now();
+    $("startStop").textContent = "■ Zaustavi";
+    try { state.wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+    if ($("announceStart").checked) state.pir.clear(); // else: only new changes get spoken
+    loop(true);
+  }
+  function stop() {
+    state.running = false;
+    keepAlive = false; queue.length = 0;
+    if (!speaking) idle();
+    clearTimeout(state.timer);
+    $("startStop").textContent = "▶︎ Pokreni praćenje";
+    try { state.wakeLock?.release(); } catch {}
+    state.wakeLock = null;
+    setStatus("zaustavljeno", false);
+  }
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "visible" && state.running) {
+      try { state.wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+      if (!speaking) idle();                 // restart the keep-alive sound if the OS paused it
+      loop(false);                            // and check right away
+    }
+  });
+  // If the OS paused our sound (e.g. a phone call), resume it after.
+  player.addEventListener("pause", () => {
+    if (keepAlive && !speaking) setTimeout(() => { if (keepAlive && !speaking && player.paused) idle(); }, 1500);
+  });
+
+  // ---------- settings wiring ----------
+  for (const id of ["rate", "pitch", "volume"]) {
+    const el = $(id);
+    el.value = store.get(id, el.value);
+    const show = () => { $(id + "V").textContent = (+el.value).toFixed(2); store.set(id, el.value); };
+    el.oninput = show; show();
+  }
+  $("template").value = store.get("template", $("template").value);
+  $("template").onchange = () => store.set("template", $("template").value);
+  $("interval").value = store.get("interval", $("interval").value);
+  $("interval").onchange = () => store.set("interval", $("interval").value);
+  $("announceStart").checked = store.get("announceStart", false);
+  $("announceStart").onchange = () => store.set("announceStart", $("announceStart").checked);
+  $("voice").onchange = () => { store.set("voice", $("voice").value); updateVoiceUI(); };
+  const now = new Date();
+  $("season").value = "E" + (now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1);
+
+  $("test").onclick = () => {
+    synth?.cancel(); player.pause(); queue.length = 0; speaking = false;
+    const pk = state.picked[0] || { spoken: "Saša Vezenkov" };
+    const pir = state.pir.get(pk.code)?.pir ?? 24;
+    say(phrase(pk, pir, 3));
+  };
+  $("loadRound").onclick = () => { stop(); loadRound(); };
+  $("round").onkeydown = e => { if (e.key === "Enter") $("loadRound").click(); };
+  $("search").oninput = renderResults;
+  $("startStop").onclick = () => (state.running ? stop() : start());
+
+  loadRound();
+})();
+</script>
+</body>
+</html>
