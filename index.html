@@ -306,7 +306,7 @@
     // First time a player is spoken there is nothing to compare with: drop {razlika}
     // together with the comma/space in front of it, so no dangling "," is left.
     if (diff == null) t = t.replace(/[\s,;:–-]*\{razlika\}/g, "");
-    const d = diff == null ? "" : (diff > 0 ? "plus " + diff : "minus " + Math.abs(diff));
+    const d = diff == null ? "" : (diff > 0 ? "skok za " + diff : "pao za " + Math.abs(diff));
     return t
       .replace(/\{ime\}/g, p.spoken)
       .replace(/\{pir\}/g, numWord(pir))
@@ -504,8 +504,9 @@
             const pk = pickedMap.get(code);
             if (!pk) continue;
             let old = state.pir.get(code);
+            let first = false; // first time this player is spoken: no {razlika}
             if (!old && freshGame && speak) {
-              old = { pir: 0 };
+              old = { pir: 0 }; first = true;
               if (pir === 0) state.pir.set(code, { pir, prev: null }); // show 0 in the table
             }
             if (!old) {
@@ -513,7 +514,7 @@
               if (speak === "start") changes.push({ pk, pir, diff: null });
             } else if (old.pir !== pir) {
               state.pir.set(code, { pir, prev: old.pir });
-              changes.push({ pk, pir, diff: pir - old.pir });
+              changes.push({ pk, pir, diff: pir - old.pir, first });
             }
           }
         }
@@ -523,7 +524,7 @@
     for (const c of changes) {
       document.getElementById("row-" + c.pk.code)?.classList.add("flash");
       if (c.diff != null) log(`${c.pk.spoken}: ${c.pir} (${c.diff > 0 ? "+" : ""}${c.diff})`);
-      if (speak) say(phrase(c.pk, c.pir, c.diff), true);
+      if (speak) say(phrase(c.pk, c.pir, c.first ? null : c.diff), true);
     }
     const live = state.games.some(g => gameStatus(g) === "live");
     const t = new Date().toLocaleTimeString("sr-Latn-RS", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
