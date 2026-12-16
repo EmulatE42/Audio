@@ -131,7 +131,8 @@
 (() => {
   "use strict";
   const FEED = "https://feeds.incrowdsports.com/provider/euroleague-feeds/v2/competitions/E/seasons";
-  const LIVE = "https://api-live.euroleague.net/v2/competitions/E/seasons";
+  const LIVE = "https://api-live.euroleague.net/v2/competitions/E/seasons";   // rate-limited (429): backup only
+  const OLD = "https://live.euroleague.net/api/Boxscore";                       // separate server: last resort
   const EX_YU = new Set(["SRB", "CRO", "BIH", "MNE", "SLO", "MKD"]);
   const $ = id => document.getElementById(id);
 
@@ -147,12 +148,12 @@
     roster: new Map(),  // personCode -> {code,name,club,clubName,country,dorsal}
     picked: [],         // [{code, spoken}]
     pir: new Map(),     // personCode -> {pir, prev, gameCode}
-    finalFetched: new Set(),
+    lastFetch: new Map(),  // gameCode -> ms of last box-score fetch
     running: false, timer: null, wakeLock: null,
   };
 
   // ---------- helpers ----------
-  const fetchJSON = async (url, tries = 3) => {
+  const fetchJSON = async (url, tries = 2) => {
     for (let i = 1; ; i++) {
       try {
         // Unique param per request: the CDN caches for 2h and ignores Origin, so a cached
@@ -162,7 +163,7 @@
         return await r.json();
       } catch (e) {
         if (i >= tries) throw e;
-        await new Promise(res => setTimeout(res, 700 * i));
+        await new Promise(res => setTimeout(res, 1500 * i));
       }
     }
   };
@@ -314,23 +315,23 @@
       const games = (await fetchJSON(`${FEED}/${season}/games?roundNumber=${round}`)).data || [];
       state.games = games.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
       renderGames();
-      // rosters of all clubs playing this round
-      const clubs = [...new Set(games.flatMap(g => [g.home.code, g.away.code]))];
+      // all players of the clubs playing this round: one request, cached for the day as backup
+      const clubs = new Set(games.flatMap(g => [g.home.code, g.away.code]));
+      let players;
+      try {
+        players = ((await fetchJSON(`${FEED}/${season}/people?personType=J&limit=1000`)).data || [])
+          .filter(x => x.type === "J" && x.active && x.club)
+          .map(x => ({ code: x.person.code, name: x.person.name, club: x.club.code,
+                       clubName: x.club.abbreviatedName || x.club.name, country: x.person.country?.code, dorsal: x.dorsal }));
+        store.set("players:" + season, players);
+      } catch (e) {
+        players = store.get("players:" + season, []);
+        log("Spisak igrača nije stigao" + (players.length ? ", koristim sačuvani." : ": " + e.message));
+      }
       state.roster.clear();
-      await Promise.all(clubs.map(async c => {
-        try {
-          const people = await fetchJSON(`${LIVE}/${season}/clubs/${c}/people`);
-          for (const x of people) {
-            if (x.type !== "J" || !x.active) continue;
-            state.roster.set(x.person.code, {
-              code: x.person.code, name: x.person.name, club: x.club.code,
-              clubName: x.club.abbreviatedName || x.club.name, country: x.person.country?.code, dorsal: x.dorsal,
-            });
-          }
-        } catch (e) { log("Ne mogu da učitam roster za " + c + ": " + e.message); }
-      }));
+      for (const p of players) if (clubs.has(p.club)) state.roster.set(p.code, p);
       state.picked = store.get(`picked:${season}:${round}`, null) ?? carryOver();
-      state.pir.clear(); state.finalFetched.clear();
+      state.pir.clear(); state.lastFetch.clear();
       $("search").disabled = false;
       renderPicked();
       log(`Kolo ${round}: ${games.length} utakmica, ${state.roster.size} igrača.`);
@@ -419,6 +420,34 @@
   }
 
   // ---------- polling ----------
+  // PIR of every player in a game, as [{code, pir}]. Tries three servers in turn.
+  let src = 0;
+  const SOURCES = [
+    async (code) => fromV2(await fetchJSON(`${FEED}/${state.season}/games/${code}/stats`, 1)),
+    async (code) => fromV2(await fetchJSON(`${LIVE}/${state.season}/games/${code}/stats`, 1)),
+    async (code) => {
+      const d = await fetchJSON(`${OLD}?gamecode=${code}&seasoncode=${state.season}`, 1);
+      return (d.Stats || []).flatMap(t => t.PlayersStats || [])
+        .map(p => ({ code: String(p.Player_ID).trim().replace(/^P/, ""), pir: Math.round(p.Valuation ?? 0) }));
+    },
+  ];
+  function fromV2(box) {
+    return ["local", "road"].flatMap(side => box[side]?.players || [])
+      .map(r => ({ code: r.player?.person?.code, pir: Math.round(r.stats?.valuation ?? 0) }));
+  }
+  async function boxScore(code) {
+    let err;
+    for (let i = 0; i < SOURCES.length; i++) {
+      const k = (src + i) % SOURCES.length;
+      try {
+        const rows = await SOURCES[k](code);
+        if (k !== src) { log(`Prešao na izvor podataka ${k + 1}.`); src = k; }
+        return rows;
+      } catch (e) { err = e; }
+    }
+    throw err;
+  }
+
   async function refreshGames() {
     try {
       const games = (await fetchJSON(`${FEED}/${state.season}/games?roundNumber=${state.round}`)).data || [];
@@ -433,21 +462,27 @@
     renderGames();
     const pickedClubs = new Set(state.picked.map(p => state.roster.get(p.code)?.club).filter(Boolean));
     // Every started game with a picked player, finished ones too: stats get corrected after the final buzzer.
-    const targets = state.games.filter(g =>
-      (pickedClubs.has(g.home.code) || pickedClubs.has(g.away.code)) && gameStatus(g) !== "upcoming");
+    // Finished games only once a minute, to stay far below the servers' request limits.
+    const now = Date.now();
+    const targets = state.games.filter(g => {
+      if (!pickedClubs.has(g.home.code) && !pickedClubs.has(g.away.code)) return false;
+      const st = gameStatus(g);
+      if (st === "upcoming") return false;
+      if (st === "done" && speak && now - (state.lastFetch.get(g.code) || 0) < 60000) return false;
+      state.lastFetch.set(g.code, now);
+      return true;
+    });
     const pickedMap = new Map(state.picked.map(p => [p.code, p]));
     const changes = [];
     await Promise.all(targets.map(async g => {
       try {
-        const box = await fetchJSON(`${LIVE}/${state.season}/games/${g.code}/stats`);
+        const rows = await boxScore(g.code);
         // A game that tipped off after tracking started begins from 0, so its first PIR is announced.
         const freshGame = state.running && Date.parse(g.date) > state.startedAt - 5 * 60 * 1000;
-        for (const side of ["local", "road"]) {
-          for (const row of box[side]?.players || []) {
-            const code = row.player?.person?.code;
+        {
+          for (const { code, pir } of rows) {
             const pk = pickedMap.get(code);
             if (!pk) continue;
-            const pir = Math.round(row.stats?.valuation ?? 0);
             let old = state.pir.get(code);
             if (!old && freshGame && speak) old = { pir: 0 };
             if (!old) {
@@ -498,6 +533,7 @@
     $("startStop").textContent = "■ Zaustavi";
     try { state.wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
     if ($("announceStart").checked) state.pir.clear(); // else: only new changes get spoken
+    state.lastFetch.clear();
     loop(true);
   }
   function stop() {
