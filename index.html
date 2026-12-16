@@ -455,13 +455,13 @@
     return ["local", "road"].flatMap(side => box[side]?.players || [])
       .map(r => ({ code: r.player?.person?.code, pir: Math.round(r.stats?.valuation ?? 0) }));
   }
+  // Always try feeds first (no rate limit); backups only for this one request.
   async function boxScore(code) {
     let err;
-    for (let i = 0; i < SOURCES.length; i++) {
-      const k = (src + i) % SOURCES.length;
+    for (let k = 0; k < SOURCES.length; k++) {
       try {
         const rows = await SOURCES[k](code);
-        if (k !== src) { log(`Prešao na izvor podataka ${k + 1}.`); src = k; }
+        if (k !== src) { log(k ? `Koristim rezervni izvor podataka ${k + 1}.` : "Glavni izvor podataka ponovo radi."); src = k; }
         return rows;
       } catch (e) { err = e; }
     }
@@ -504,7 +504,10 @@
             const pk = pickedMap.get(code);
             if (!pk) continue;
             let old = state.pir.get(code);
-            if (!old && freshGame && speak) old = { pir: 0 };
+            if (!old && freshGame && speak) {
+              old = { pir: 0 };
+              if (pir === 0) state.pir.set(code, { pir, prev: null }); // show 0 in the table
+            }
             if (!old) {
               state.pir.set(code, { pir, prev: null });
               if (speak === "start") changes.push({ pk, pir, diff: null });
