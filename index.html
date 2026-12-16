@@ -110,6 +110,7 @@
     </div>
     <div class="row" style="margin-top:10px">
       <div><label for="template">Rečenica ({ime}, {pir}, {razlika})</label><input id="template" type="text" value="{ime} ima pir {pir}"></div>
+      <div class="shrink"><label class="check"><input id="chime" type="checkbox" checked> zvuk pre najave</label></div>
       <div class="shrink"><button id="test">▶︎ Probaj glas</button></div>
     </div>
     <p id="voiceHint" class="muted"></p>
@@ -254,17 +255,32 @@
 
   const queue = [];
   let speaking = false;
-  function say(text) {
-    queue.push(text);
+  // Short sound played before every PIR announcement (file next to index.html).
+  const CHIME = new URL("NBA%20Sound.mp3", location.href).href;
+  new Audio(CHIME).preload = "auto"; // warm the browser cache so the first one starts instantly
+  function say(text, withChime = false) {
+    if (withChime && $("chime").checked) queue.push({ sound: CHIME });
+    queue.push({ text });
     if (!speaking) next();
   }
   function next() {
-    const text = queue.shift();
-    if (text == null) { speaking = false; idle(); return; }
+    const item = queue.shift();
+    if (item == null) { speaking = false; idle(); return; }
+    const text = item.text;
     speaking = true;
     let done = false;
     const fin = () => { if (!done) { done = true; next(); } };
     setTimeout(fin, 15000); // safety: never let one stuck announcement block the rest
+    if (item.sound) {
+      player.loop = false;
+      player.src = item.sound;
+      player.playbackRate = 1;
+      player.volume = +$("volume").value;
+      player.onended = fin;
+      player.onerror = fin; // missing sound never blocks the announcement
+      player.play().catch(fin);
+      return;
+    }
     const vid = $("voice").value;
     if (vid.startsWith("g:")) {
       player.loop = false;
@@ -500,7 +516,7 @@
     for (const c of changes) {
       document.getElementById("row-" + c.pk.code)?.classList.add("flash");
       if (c.diff != null) log(`${c.pk.spoken}: ${c.pir} (${c.diff > 0 ? "+" : ""}${c.diff})`);
-      if (speak) say(phrase(c.pk, c.pir, c.diff));
+      if (speak) say(phrase(c.pk, c.pir, c.diff), true);
     }
     const live = state.games.some(g => gameStatus(g) === "live");
     const t = new Date().toLocaleTimeString("sr-Latn-RS", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -571,6 +587,8 @@
   $("interval").onchange = () => store.set("interval", $("interval").value);
   $("announceStart").checked = store.get("announceStart", false);
   $("announceStart").onchange = () => store.set("announceStart", $("announceStart").checked);
+  $("chime").checked = store.get("chime", true);
+  $("chime").onchange = () => store.set("chime", $("chime").checked);
   $("voice").onchange = () => { store.set("voice", $("voice").value); updateVoiceUI(); };
   const now = new Date();
   $("season").value = "E" + (now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1);
@@ -579,7 +597,7 @@
     synth?.cancel(); player.pause(); queue.length = 0; speaking = false;
     const pk = state.picked[0] || { spoken: "Saša Vezenkov" };
     const pir = state.pir.get(pk.code)?.pir ?? 24;
-    say(phrase(pk, pir, 3));
+    say(phrase(pk, pir, 3), true);
   };
   $("loadRound").onclick = () => { stop(); loadRound(); };
   $("round").onkeydown = e => { if (e.key === "Enter") $("loadRound").click(); };
