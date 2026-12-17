@@ -53,6 +53,7 @@
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
   th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  th.num { white-space: nowrap; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.pir { font-size: 20px; font-weight: 700; }
   .up { color: var(--good); } .down { color: var(--bad); }
@@ -84,17 +85,54 @@
   .dash[hidden] { display: none; }
   body.dash-open { overflow: hidden; }
   .dash-head { position: sticky; top: 0; z-index: 2; background: var(--s-head); color: #fff;
-               display: flex; align-items: center; gap: 12px; padding: 12px 56px 12px 20px; }
+               display: flex; align-items: center; gap: 12px; padding: 12px 66px 12px 20px; min-height: 64px; }
   .dash-head .ttl { font-size: 18px; font-weight: 700; }
   .dash-head .sub { font-size: 13px; opacity: .8; }
   .dash-head .badge { background: rgba(255,255,255,.18); color: #fff; margin-left: auto; }
   .dash-head .badge.live { background: #fff; color: var(--s-live); }
-  .dash-x { position: fixed; top: 10px; right: 12px; z-index: 3; width: 34px; height: 34px; padding: 0;
-            border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 16px; line-height: 34px; }
+  .dash-voice { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px 0 8px; flex: 0 0 auto;
+                border-radius: 99px; border: 0; background: rgba(255,255,255,.18); color: #fff; font-size: 13px; font-weight: 600;
+                cursor: pointer; touch-action: manipulation; }
+  .dash-voice:hover { background: rgba(255,255,255,.28); }
+  .dash-voice .sw { width: 36px; height: 22px; border-radius: 99px; background: rgba(255,255,255,.35); position: relative; transition: background .2s; }
+  .dash-voice .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
+                           background: #fff; transition: transform .2s; }
+  .dash-voice.on .sw { background: #22c55e; }
+  .dash-voice.on .sw::after { transform: translateX(14px); }
+  .dash-head > div:first-child { min-width: 0; white-space: nowrap; }
+  @media (max-width: 560px) {
+    /* phone: title + switch on the first line, status under them */
+    .dash-head { flex-wrap: wrap; row-gap: 6px; padding-left: 14px; }
+    .dash-voice { margin-left: auto; }
+    .dash-voice .lbl { display: none; }
+    .dash-head .badge { order: 3; margin-left: 0; font-size: 11px; }
+  }
+  .dash-x { position: fixed; top: 10px; right: 12px; touch-action: manipulation; z-index: 3; width: 44px; height: 44px; padding: 0;
+            border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 18px; line-height: 44px; }
   .dash-x:hover { background: rgba(255,255,255,.35); }
   .dash-grid { display: grid; gap: 16px; padding: 16px; max-width: 1400px; margin: 0 auto; }
   @media (min-width: 900px) { .dash-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; } }
   .card { background: var(--s-card); border-radius: 16px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  /* Landscape tablet (e.g. 10" at 1280x800) and desktop: no page scrolling, both lists stay on screen,
+     each card scrolls on its own; the column header and the total row stay visible. */
+  @media (min-width: 900px) and (orientation: landscape) {
+    .dash:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }
+    .dash-grid { flex: 1 1 auto; min-height: 0; width: 100%; }
+    .card { display: flex; flex-direction: column; max-height: 100%; min-height: 0; }
+    .card-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+    .dash .p-h { position: sticky; top: 0; z-index: 1; background: var(--s-card); }
+    .dash .p.total { position: sticky; bottom: 0; z-index: 1; border-top: 1px solid var(--s-line);
+                     background: color-mix(in srgb, var(--s-head) 8%, var(--s-card)); }
+    .dash .card-scroll .p { scroll-margin: 40px 0 72px; } /* scrolled-to rows stay clear of the sticky header/total */
+  }
+  /* Large landscape screens: a bit bigger, readable from a distance */
+  @media (min-width: 1150px) and (orientation: landscape) {
+    .t { font-size: 17px; }
+    .m-sc { font-size: 21px; }
+    .crest { width: 28px; height: 28px; flex-basis: 28px; }
+    .p-name div:first-child { font-size: 16px; }
+    .p-pts { font-size: 18px; } .p-dif { font-size: 15px; } .p-pir { font-size: 24px; }
+  }
   .card-h { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px;
             font-weight: 700; font-size: 14px; border-bottom: 1px solid var(--s-line); }
   .card-h .muted { color: var(--s-muted); font-weight: 500; font-size: 12px; }
@@ -127,12 +165,13 @@
   .p-h { padding-top: 8px; padding-bottom: 8px; font-size: 11px; font-weight: 600; text-transform: uppercase;
          letter-spacing: .04em; color: var(--s-muted); border-bottom: 1px solid var(--s-line); }
   .p-h > :nth-child(n+3), .p > :nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+  .p-h span { white-space: nowrap; }
   .p .crest { width: 24px; height: 24px; }
   .p-name { min-width: 0; }
   .p-name div:first-child { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .p-name div:last-child { font-size: 12px; color: var(--s-muted); }
-  .on { color: var(--s-up); }
-  .on::before { content: "● "; font-size: 9px; vertical-align: 1px; }
+  .oncourt { color: var(--s-up); }
+  .oncourt::before { content: "● "; font-size: 9px; vertical-align: 1px; }
   .p-pts { font-size: 17px; font-weight: 600; }
   .p-dif { font-size: 14px; font-weight: 600; color: var(--s-muted); }
   .p-dif.up { color: var(--s-up); } .p-dif.down { color: var(--s-down); }
@@ -149,6 +188,11 @@
     .p, .p-h { grid-template-columns: 24px minmax(0, 1fr) 40px 42px 48px; gap: 6px; padding-left: 12px; padding-right: 12px; }
     .m { grid-template-columns: 70px minmax(0, 1fr) auto; }
     .t { font-size: 15px; }
+  }
+  @media (max-width: 360px) {
+    .p, .p-h { grid-template-columns: 22px minmax(0, 1fr) 38px 40px 42px; gap: 4px; }
+    .p-h { letter-spacing: 0; }
+    .p-pir { font-size: 19px; }
   }
 </style>
 </head>
@@ -176,7 +220,7 @@
     <table style="margin-top:10px">
       <thead><tr>
         <th>Igrač</th><th>Kako se izgovara</th><th class="hide-sm">Utakmica</th>
-        <th class="num hide-sm">Poeni</th><th class="num">PIR</th><th class="num hide-sm">Prom.</th><th></th>
+        <th class="num hide-sm">Poeni</th><th class="num">PIR</th><th class="num hide-sm" title="Promena PIR-a u poslednjoj promeni">PIR ±</th><th></th>
       </tr></thead>
       <tbody id="picked"></tbody>
     </table>
@@ -206,13 +250,12 @@
     <h2>Praćenje</h2>
     <div class="row">
       <div><label for="interval">Osvežavanje (sekunde)</label><input id="interval" type="number" min="5" max="120" value="15"></div>
-      <div class="shrink"><label class="check"><input id="announceStart" type="checkbox"> izgovori trenutni PIR pri pokretanju</label></div>
+      <div class="shrink"><label class="check"><input id="announceStart" type="checkbox"> izgovori trenutni PIR pri otvaranju (ako je glas uključen)</label></div>
       <div class="shrink actions">
-        <button id="startStop" class="primary">▶︎ Pokreni praćenje</button>
-        <button id="openDash">⛶ Otvori dashboard</button>
+        <button id="openDash" class="primary">⛶ Otvori dashboard</button>
       </div>
     </div>
-    <p class="muted">Prate se sve utakmice vaših igrača koje su počele, i završene (PIR se zna ispraviti posle kraja). Dashboard se otvara preko celog ekrana i sam pokreće praćenje, ali bez glasa. Zatvara se na ✕ gore desno. Dok praćenje radi, stranica pušta nečujan zvuk da bi telefon nastavio da radi i sa zaključanim ekranom. Za telefon koristite Google glas. Vreme poslednje provere je gore pored naslova.</p>
+    <p class="muted">Prate se sve utakmice vaših igrača koje su počele, i završene (PIR se zna ispraviti posle kraja). Praćenje radi dok je dashboard otvoren: otvara se preko celog ekrana, a zatvara na ✕ gore desno, što zaustavlja praćenje. Prekidačem „Glas“ u gornjem desnom uglu dashboarda birate da li se izgovaraju PIR-ovi igrača. Dok je glas uključen, stranica pušta nečujan zvuk da bi telefon nastavio da radi i sa zaključanim ekranom. Za telefon koristite Google glas. Vreme poslednje provere je gore pored naslova.</p>
     <div id="log" class="log"></div>
   </section>
 </main>
@@ -222,10 +265,13 @@
   <header class="dash-head">
     <div><div class="ttl">🏀 EvroLiga</div><div class="sub" id="dashSub"></div></div>
     <span id="dashStatus" class="badge"></span>
+    <button id="dashVoice" class="dash-voice" type="button" aria-pressed="false" title="Glasovne najave PIR-a">
+      <span class="ico">🔇</span><span class="lbl">Glas isključen</span><span class="sw" aria-hidden="true"></span>
+    </button>
   </header>
   <div class="dash-grid">
-    <div class="card"><div class="card-h"><span>Utakmice</span><span class="muted" id="dashGamesInfo"></span></div><div id="dashGames"></div></div>
-    <div class="card"><div class="card-h"><span>Moji igrači</span><span class="muted" id="dashPlayersInfo"></span></div><div id="dashPlayers"></div></div>
+    <div class="card"><div class="card-h"><span>Utakmice</span><span class="muted" id="dashGamesInfo"></span></div><div id="dashGames" class="card-scroll"></div></div>
+    <div class="card"><div class="card-h"><span>Moji igrači</span><span class="muted" id="dashPlayersInfo"></span></div><div id="dashPlayers" class="card-scroll"></div></div>
   </div>
 </div>
 
@@ -397,12 +443,22 @@
   const queue = [];
   let speaking = false;
   // Short sound played before every PIR announcement (file next to index.html).
+  // NBA sound when PIR goes up (or is announced for the first time), sad.mp3 when it goes down.
   const CHIME = new URL("NBA%20Sound.mp3", location.href).href;
-  new Audio(CHIME).preload = "auto"; // warm the browser cache so the first one starts instantly
+  const SAD = new URL("sad.mp3", location.href).href;
+  for (const s of [CHIME, SAD]) new Audio(s).preload = "auto"; // warm the browser cache so the first one starts instantly
+  // withChime: false = no sound, true = NBA sound, or the URL of the sound to play
   function say(text, withChime = false) {
-    if (withChime && $("chime").checked) queue.push({ sound: CHIME });
+    if (withChime && $("chime").checked) queue.push({ sound: withChime === true ? CHIME : withChime });
     queue.push({ text });
     if (!speaking) next();
+  }
+  let speakGen = 0;
+  // Stop whatever is being said or queued right now
+  function hush() {
+    speakGen++; queue.length = 0; speaking = false;
+    synth?.cancel(); player.pause();
+    idle();
   }
   function next() {
     const item = queue.shift();
@@ -410,7 +466,8 @@
     const text = item.text;
     speaking = true;
     let done = false;
-    const fin = () => { if (!done) { done = true; next(); } };
+    const gen = speakGen;
+    const fin = () => { if (!done && gen === speakGen) { done = true; next(); } };
     setTimeout(fin, 15000); // safety: never let one stuck announcement block the rest
     if (item.sound) {
       player.loop = false;
@@ -608,8 +665,14 @@
     return g ? (g.home.code === club ? g.home : g.away).imageUrls?.crest : null;
   };
   let dashOpen = false;
+  const DASH_SPLIT = matchMedia("(min-width: 900px) and (orientation: landscape)"); // cards scroll on their own
   function renderDash() {
     if (!dashOpen) return;
+    // the lists are rebuilt on every check: keep where the user scrolled to
+    const keep = ["dashGames", "dashPlayers"].map(id => [$(id), $(id).scrollTop]);
+    try { drawDash(); } finally { for (const [el, top] of keep) el.scrollTop = top; }
+  }
+  function drawDash() {
     $("dashSub").textContent = `${state.season} · Kolo ${state.round ?? "–"}`;
     $("dashStatus").textContent = $("status").textContent;
     $("dashStatus").className = $("status").className;
@@ -655,7 +718,7 @@
     }
     const h = document.createElement("div");
     h.className = "p-h";
-    h.innerHTML = `<span></span><span>Igrač</span><span>Poeni</span><span>Prom.</span><span>PIR</span>`;
+    h.innerHTML = `<span></span><span>Igrač</span><span>Poeni</span><span title="Promena PIR-a u poslednjoj promeni">PIR ±</span><span>PIR</span>`;
     pe.append(h);
     let total = 0, totalPts = 0, any = false;
     for (const pk of state.picked) {
@@ -672,7 +735,7 @@
       if (g && gameStatus(g) === "upcoming") sub.textContent += ` · ${hm(new Date(g.date))}`;
       else if (!g) sub.textContent += " · ne igra";
       if (info?.on && g && gameStatus(g) === "live") {
-        const on = document.createElement("span"); on.className = "on"; on.textContent = "na terenu";
+        const on = document.createElement("span"); on.className = "oncourt"; on.textContent = "na terenu";
         sub.append(" · ", on);
       }
       r.querySelector(".p-pts").textContent = info?.pts ?? "–";
@@ -701,32 +764,48 @@
     el.hidden = false; dashOpen = true;
     document.body.classList.add("dash-open");
     dashFs = false;
-    el.requestFullscreen?.().then(() => { dashFs = true; }).catch(() => {});
-    if (state.running) {
-      dashMadeSilent = !state.silent;
-      state.silent = true; queue.length = 0; synth?.cancel();
-      dashStarted = false;
-      renderDash();
-      loop(false); // refresh right away
-    } else {
-      renderDash();
-      dashStarted = await start(true);
-    }
+    const fs = el.requestFullscreen || el.webkitRequestFullscreen;
+    try { Promise.resolve(fs?.call(el)).then(() => { dashFs = !!fsElement(); }).catch(() => {}); } catch {}
+    renderVoice();
+    renderDash();
+    if (state.running) loop(false); // refresh right away
+    else await start(!store.get("dashVoice", false));
+  }
+  // Voice switch in the dashboard corner (remembered). The tap itself unlocks audio on phones.
+  function renderVoice() {
+    const on = store.get("dashVoice", false), b = $("dashVoice");
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+    b.querySelector(".ico").textContent = on ? "🔊" : "🔇";
+    b.querySelector(".lbl").textContent = on ? "Glas uključen" : "Glas isključen";
+  }
+  function setVoice(on) {
+    store.set("dashVoice", on);
+    renderVoice();
+    if (!state.running) return;
+    state.silent = !on;
+    keepAlive = on; // the inaudible keep-alive sound only matters while the voice is on
+    if (on) say("Glas je uključen");
+    else hush();
   }
   function closeDash() {
     if (!dashOpen) return;
     dashOpen = false;
     $("dash").hidden = true;
     document.body.classList.remove("dash-open");
-    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-    if (dashStarted) stop();
-    else if (dashMadeSilent) state.silent = false; // voice tracking that ran before continues with voice
-    dashStarted = false; dashMadeSilent = false;
+    if (fsElement()) try { Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen)?.call(document)).catch(() => {}); } catch {}
+    stop();
   }
-  let dashFs = false, dashStarted = false, dashMadeSilent = false;
+  let dashFs = false;
   // Leaving fullscreen with Esc / the system gesture closes the dashboard too
+  const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const onFsChange = () => {
+    if (fsElement()) dashFs = true;
+    else if (dashOpen && dashFs) closeDash();
+  };
+  document.addEventListener("webkitfullscreenchange", onFsChange);
   document.addEventListener("fullscreenchange", () => {
-    if (!document.fullscreenElement && dashOpen && dashFs) closeDash();
+    onFsChange();
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && dashOpen) closeDash(); });
 
@@ -849,10 +928,12 @@
     for (const c of changes) {
       document.getElementById("row-" + c.pk.code)?.classList.add("flash");
       if (c.diff != null) {
-        document.getElementById("dash-row-" + c.pk.code)?.classList.add(c.diff > 0 ? "glow-up" : "glow-down");
+        const dr = document.getElementById("dash-row-" + c.pk.code);
+        dr?.classList.add(c.diff > 0 ? "glow-up" : "glow-down");
+        if (dr && dashOpen && DASH_SPLIT.matches) dr.scrollIntoView({ block: "nearest", behavior: "smooth" });
         log(`${c.pk.spoken}: ${c.pir} (${c.diff > 0 ? "+" : ""}${c.diff})`);
       }
-      if (voice) say(phrase(c.pk, c.pir, c.first ? null : c.diff), true);
+      if (voice) say(phrase(c.pk, c.pir, c.first ? null : c.diff), !c.first && c.diff < 0 ? SAD : CHIME);
     }
   }
 
@@ -884,7 +965,6 @@
     }
     state.running = true;
     state.startedAt = Date.now();
-    $("startStop").textContent = "■ Zaustavi";
     try { state.wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
     if (!silent && $("announceStart").checked) state.pir.clear(); // else: only new changes get spoken
     state.lastFetch.clear();
@@ -893,10 +973,9 @@
   }
   function stop() {
     state.running = false; state.silent = false;
-    keepAlive = false; queue.length = 0;
-    if (!speaking) idle();
+    keepAlive = false;
+    hush();
     clearTimeout(state.timer);
-    $("startStop").textContent = "▶︎ Pokreni praćenje";
     try { state.wakeLock?.release(); } catch {}
     state.wakeLock = null;
     setStatus("zaustavljeno", false);
@@ -933,7 +1012,7 @@
   $("season").value = "E" + (now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1);
 
   $("test").onclick = () => {
-    synth?.cancel(); player.pause(); queue.length = 0; speaking = false;
+    hush();
     const pk = state.picked[0] || { spoken: "Saša Vezenkov" };
     const pir = state.pir.get(pk.code)?.pir ?? 24;
     say(phrase(pk, pir, 3), true);
@@ -941,12 +1020,12 @@
   $("loadRound").onclick = () => { stop(); loadRound(); };
   $("round").onkeydown = e => { if (e.key === "Enter") $("loadRound").click(); };
   $("search").oninput = renderResults;
-  $("startStop").onclick = () => (state.running ? stop() : start());
   $("openDash").onclick = () => {
     if (!state.picked.length && !state.pickedGames.length) { log("Za dashboard prvo izaberite igrače ili utakmice."); return; }
     openDash();
   };
   $("dashClose").onclick = closeDash;
+  $("dashVoice").onclick = () => setVoice(!store.get("dashVoice", false));
 
   loadRound();
 })();
