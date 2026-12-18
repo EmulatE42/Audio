@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Pripremi stranicu
-        run: mkdir -p _site && cp index.html "NBA Sound.mp3" _site/
+        run: mkdir -p _site && cp index.html *.mp3 _site/   # all sounds (NBA Sound.mp3, sad.mp3, …)
 
       - uses: actions/configure-pages@v5
 
