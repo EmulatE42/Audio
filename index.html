@@ -299,6 +299,8 @@
     pickedGames: [],    // game codes followed on their own (besides the games of picked players)
     pir: new Map(),     // personCode -> {pir, prev, pts, on}
     header: new Map(),  // gameCode -> live.euroleague.net Header (live score, quarter, clock)
+    box: new Map(),     // gameCode -> {score: [home, away], el: elapsed game seconds} from the live box score
+    boxAhead: new Set(),   // games where the box score was seen ahead of the Header (logged once)
     lastFetch: new Map(),  // gameCode -> ms of last box-score fetch
     running: false, silent: false, timer: null, wakeLock: null,
   };
@@ -350,10 +352,36 @@
     const clubs = pickedClubs(), sel = new Set(state.pickedGames);
     return state.games.filter(g => sel.has(g.code) || hasPicked(g, clubs));
   }
-  // Live score from the Header (fresher than the feed) while the game is on
+  // "mm:ss" (minutes may go past 99, e.g. a team's "123:45") -> seconds; NaN if missing
+  const secs = s => {
+    const m = /^\s*(\d+):(\d{1,2})\s*$/.exec(s || "");
+    return m ? +m[1] * 60 + +m[2] : NaN;
+  };
+  const mmss = s => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  // Quarters are 10 minutes, overtimes 5
+  const periodEnd = q => (q <= 4 ? q * 600 : 2400 + (q - 4) * 300);
+  const periodLen = q => (q <= 4 ? 600 : 300);
+  function periodOf(el) {
+    let q = 1;
+    while (el > periodEnd(q)) q++;
+    return { q, rem: mmss(periodEnd(q) - el) };
+  }
+  // Elapsed game seconds from a quarter, its remaining time and the game time (NaN if unknown)
+  function elapsedOf(quarter, remaining, gameTime) {
+    const q = parseInt(quarter, 10), rem = secs(remaining);
+    if (q && Number.isFinite(rem)) return periodEnd(q) - Math.min(rem, periodLen(q));
+    return secs(gameTime);
+  }
+  const headerEl = h => (h ? elapsedOf(h.Quarter, h.RemainingPartialTime, h.GameTime) : NaN);
+  const headerScore = h => (h && h.ScoreA != null ? [+h.ScoreA || 0, +h.ScoreB || 0] : null);
+  // Live score while the game is on: the Header or the box score (the same response the PIR
+  // comes from), whichever is further along. The score only goes up, so that is the fresher one.
   function scoreOf(g) {
-    const h = state.header.get(g.code);
-    if (h && gameStatus(g) === "live") return [+h.ScoreA || 0, +h.ScoreB || 0];
+    if (gameStatus(g) === "live") {
+      const hs = headerScore(state.header.get(g.code)), bs = state.box.get(g.code)?.score;
+      if (hs && bs) return hs[0] + hs[1] > bs[0] + bs[1] ? hs : bs;
+      if (hs || bs) return hs || bs;
+    }
     return [g.home.score ?? 0, g.away.score ?? 0];
   }
   // Status of a game as {top, clock}: "2. č" + "06:28", "Poluvreme", "Kraj", start time…
@@ -368,11 +396,16 @@
       return { top: day, clock: hm(d) };
     }
     if (st === "done") return { top: "Kraj", clock: "" };
-    const h = state.header.get(g.code);
-    const q = parseInt(h ? h.Quarter : g.quarter, 10);
-    const rem = (h ? h.RemainingPartialTime : g.remainingTime) || "";
+    const h = state.header.get(g.code), b = state.box.get(g.code);
+    let q = parseInt(h ? h.Quarter : g.quarter, 10);
+    let rem = (h ? h.RemainingPartialTime : g.remainingTime) || "";
     const min = parseInt((h ? h.GameTime : g.minute) || "0", 10);
     if (h && !h.Live && min >= 40) return { top: "Kraj", clock: "" };
+    // The box score's clock when it is ahead of the Header (game time only goes forward)
+    if (b?.el > 0) {
+      const hel = h ? headerEl(h) : elapsedOf(g.quarter, g.remainingTime, g.minute);
+      if (!(hel >= b.el)) ({ q, rem } = periodOf(b.el)); // also when the other source does not say
+    }
     if (q) return { top: q <= 4 ? q + ". č" : (q === 5 ? "Prod." : (q - 4) + ". prod."), clock: rem };
     if (!min) return { top: "Uskoro", clock: "" };
     if (min === 20) return { top: "Poluvreme", clock: "" };
@@ -550,7 +583,7 @@
       for (const p of players) if (clubs.has(p.club)) state.roster.set(p.code, p);
       state.picked = store.get(`picked:${season}:${round}`, null) ?? carryOver();
       state.pickedGames = store.get(`games:${season}:${round}`, []);
-      state.pir.clear(); state.lastFetch.clear(); state.header.clear();
+      state.pir.clear(); state.lastFetch.clear(); state.header.clear(); state.box.clear(); state.boxAhead.clear();
       renderGames();
       $("search").disabled = false;
       renderPicked();
@@ -810,20 +843,38 @@
   document.addEventListener("keydown", e => { if (e.key === "Escape" && dashOpen) closeDash(); });
 
   // ---------- polling ----------
-  // PIR of every player in a game, as [{code, pir}]. Tries three servers in turn.
+  // Box score of a game: {rows: [{code, pir, pts, on}], teams}. Tries three servers in turn.
+  // teams (main source only): [{code, pts, sec}] = team points and the players' minutes in seconds.
   let src = 0;
   // live.euroleague.net is first: it is the only one with PIR DURING a game
   // (the v2 stats endpoints return an empty box score until the game is over).
   const SOURCES = [
     async (code) => {
       const d = await fetchJSON(`${OLD}?gamecode=${code}&seasoncode=${state.season}`, 1);
-      return (d.Stats || []).flatMap(t => t.PlayersStats || [])
-        .map(p => ({ code: String(p.Player_ID).trim().replace(/^P/, ""), pir: Math.round(p.Valuation ?? 0),
-                     pts: Math.round(p.Points ?? 0), on: p.IsPlaying === 1 }));
+      const stats = d.Stats || [];
+      return {
+        rows: stats.flatMap(t => t.PlayersStats || [])
+          .map(p => ({ code: String(p.Player_ID).trim().replace(/^P/, ""), pir: Math.round(p.Valuation ?? 0),
+                       pts: Math.round(p.Points ?? 0), on: p.IsPlaying === 1 })),
+        teams: stats.map(t => ({ code: String(t.tmr?.Team || t.PlayersStats?.[0]?.Team || "").trim(),
+                                 pts: t.totr?.Points, sec: secs(t.totr?.Minutes) })),
+      };
     },
-    async (code) => fromV2(await fetchJSON(`${FEED}/${state.season}/games/${code}/stats`, 1)),
-    async (code) => fromV2(await fetchJSON(`${LIVE}/${state.season}/games/${code}/stats`, 1)),
+    async (code) => ({ rows: fromV2(await fetchJSON(`${FEED}/${state.season}/games/${code}/stats`, 1)) }),
+    async (code) => ({ rows: fromV2(await fetchJSON(`${LIVE}/${state.season}/games/${code}/stats`, 1)) }),
   ];
+  // Live score and clock from the box score. Five players per team are on the court,
+  // so a team's minutes add up to five times the game time.
+  function storeBox(g, teams) {
+    if (!teams || teams.length !== 2) return;
+    let [h, a] = teams;
+    if (h.code === g.away.code || a.code === g.home.code) [h, a] = [a, h];
+    if (!Number.isFinite(h.pts) || !Number.isFinite(a.pts)) return;
+    // both teams must agree (within 3 s of game time), else the minutes are not trusted
+    const el = Number.isFinite(h.sec) && Number.isFinite(a.sec) && Math.abs(h.sec - a.sec) <= 15
+      ? Math.round((h.sec + a.sec) / 10) : null;
+    state.box.set(g.code, { score: [h.pts, a.pts], el });
+  }
   function fromV2(box) {
     return ["local", "road"].flatMap(side => box[side]?.players || [])
       .map(r => ({ code: r.player?.person?.code, pir: Math.round(r.stats?.valuation ?? 0),
@@ -835,13 +886,13 @@
     let err, gotEmpty = false;
     for (let k = 0; k < SOURCES.length; k++) {
       try {
-        const rows = await SOURCES[k](code);
-        if (!rows.length) { gotEmpty = true; continue; }
+        const res = await SOURCES[k](code);
+        if (!res.rows.length) { gotEmpty = true; continue; }
         if (k !== src) { log(k ? `Koristim rezervni izvor podataka ${k + 1}.` : "Glavni izvor podataka ponovo radi."); src = k; }
-        return rows;
+        return res;
       } catch (e) { err = e; }
     }
-    if (gotEmpty) return []; // game has no stats yet (e.g. just tipped off)
+    if (gotEmpty) return { rows: [] }; // game has no stats yet (e.g. just tipped off)
     throw err;
   }
 
@@ -855,19 +906,22 @@
 
   // Live score / quarter / clock of every tracked game that is on right now.
   async function refreshHeaders() {
-    const flashed = [];
     await Promise.all(trackedGames().filter(g => gameStatus(g) === "live").map(async g => {
       try {
         const h = await fetchJSON(`${HEADER}?gamecode=${g.code}&seasoncode=${state.season}`, 1);
-        if (!h || h.ScoreA == null) return;
-        const before = scoreOf(g);
-        const had = state.header.has(g.code);
-        state.header.set(g.code, h);
-        const after = scoreOf(g);
-        if (had) [0, 1].forEach(i => { if (before[i] !== after[i]) flashed.push([g.code, i]); });
-      } catch { /* the feed's score/minute is the fallback */ }
+        if (h && h.ScoreA != null) state.header.set(g.code, h);
+      } catch { /* the box score's and the feed's score/minute are the fallback */ }
     }));
-    return flashed;
+  }
+  // Once per game: say in the log when the box score was ahead of the Header
+  function noteBoxAhead(g) {
+    const b = state.box.get(g.code), h = state.header.get(g.code);
+    if (!b || !h || state.boxAhead.has(g.code)) return;
+    const hs = headerScore(h), byScore = hs && b.score[0] + b.score[1] > hs[0] + hs[1];
+    const byClock = b.el > 0 && b.el > headerEl(h);
+    if (!byScore && !byClock) return;
+    state.boxAhead.add(g.code);
+    log(`${g.home.code}–${g.away.code}: ${byScore ? "rezultat" : "vreme"} iz box score-a je ispred Header-a, koristim brži izvor.`);
   }
 
   // speak: true = announce changes, "start" = also announce current PIR,
@@ -876,25 +930,30 @@
     if (!state.round) return;
     const voice = !!speak && speak !== "quiet";
     await refreshGames();
-    const scoreFlash = await refreshHeaders();
-    renderGames();
-    const clubs = pickedClubs();
+    // live scores before this check, to flash the ones that change
+    const before = new Map(trackedGames()
+      .filter(g => gameStatus(g) === "live" && (state.header.has(g.code) || state.box.has(g.code)))
+      .map(g => [g.code, scoreOf(g)]));
+    const clubs = pickedClubs(), sel = new Set(state.pickedGames);
     // Every started game with a picked player, finished ones too: stats get corrected after the final buzzer.
     // Finished games only once a minute, to stay far below the servers' request limits.
+    // Followed games without picked players only while they are on, for the live score and clock.
     const now = Date.now();
     const targets = state.games.filter(g => {
-      if (!hasPicked(g, clubs)) return false;
       const st = gameStatus(g);
       if (st === "upcoming") return false;
+      if (!hasPicked(g, clubs) && !(st === "live" && sel.has(g.code))) return false;
       if (st === "done" && speak && now - (state.lastFetch.get(g.code) || 0) < 60000) return false;
       state.lastFetch.set(g.code, now);
       return true;
     });
     const pickedMap = new Map(state.picked.map(p => [p.code, p]));
     const changes = [];
-    await Promise.all(targets.map(async g => {
+    // Header and box scores at the same time, so score, clock and PIR are from the same moment
+    await Promise.all([refreshHeaders(), ...targets.map(async g => {
       try {
-        const rows = await boxScore(g.code);
+        const { rows, teams } = await boxScore(g.code);
+        storeBox(g, teams);
         // A game that tipped off after tracking started begins from 0, so its first PIR is announced.
         const freshGame = state.running && Date.parse(g.date) > state.startedAt - 5 * 60 * 1000;
         {
@@ -919,12 +978,21 @@
           }
         }
       } catch (e) { log(`Greška za ${g.home.code}–${g.away.code}: ${e.message}`); }
-    }));
+    })]);
+    for (const g of trackedGames()) if (gameStatus(g) === "live") noteBoxAhead(g);
+    renderGames();
     renderPicked();
     const live = state.games.some(g => gameStatus(g) === "live");
     const t = new Date().toLocaleTimeString("sr-Latn-RS", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     setStatus(state.running ? `${live ? "uživo" : "prati"} · provera ${t}` : "zaustavljeno", state.running && live);
-    for (const [code, i] of scoreFlash) document.querySelectorAll(`#dash-game-${code} .m-sc span`)[i]?.classList.add("sc-flash");
+    for (const [code, s] of before) {
+      const g = state.games.find(x => x.code === code);
+      if (!g) continue;
+      const cur = scoreOf(g);
+      [0, 1].forEach(i => {
+        if (cur[i] !== s[i]) document.querySelectorAll(`#dash-game-${code} .m-sc span`)[i]?.classList.add("sc-flash");
+      });
+    }
     for (const c of changes) {
       document.getElementById("row-" + c.pk.code)?.classList.add("flash");
       if (c.diff != null) {
